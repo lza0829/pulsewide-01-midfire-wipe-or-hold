@@ -1,13 +1,21 @@
-"""脉宽控制面：只回 title/summary/lines/table/report，禁止把原始结构包甩给页面。"""
+"""脉宽控制面：只回 title/summary/lines/table/report 与白名单结构化台账，
+禁止把原始结构包甩给页面。"""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from harness import suite
+
+ROOT = Path(__file__).resolve().parents[2]
+DIST = ROOT / "frontend" / "dist"
 
 app = FastAPI(title="脉宽", version="0.1.0")
 app.add_middleware(
@@ -15,6 +23,22 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+# 各页面新增的结构化台账字段（均来自 harness 唯一事实源，非工具原文）
+_EXTRA_KEYS = (
+    "caliber",
+    "caliber_label",
+    "caliber_source",
+    "options",
+    "cold_start_rule",
+    "scenarios",
+    "pair_swap",
+    "consistency",
+    "clear",
+    "verify",
+    "independent_check",
+    "clear_names",
 )
 
 
@@ -30,7 +54,14 @@ def ui_only(payload: dict) -> dict:
         out["report"] = payload["report"]
     if "ok" in payload:
         out["ok"] = bool(payload["ok"])
+    for key in _EXTRA_KEYS:
+        if key in payload:
+            out[key] = payload[key]
     return out
+
+
+class CaliberIn(BaseModel):
+    caliber: str
 
 
 @app.get("/api/health")
@@ -95,6 +126,24 @@ def api_synth():
     return ui_only(suite.run_synth())
 
 
+@app.post("/api/clear")
+def api_clear():
+    return ui_only(suite.run_clear_view())
+
+
+@app.get("/api/clear/caliber")
+def api_clear_caliber_get():
+    return ui_only(suite.clear_caliber_view())
+
+
+@app.post("/api/clear/caliber")
+def api_clear_caliber_post(body: CaliberIn):
+    try:
+        return ui_only(suite.set_clear_caliber({"caliber": body.caliber}))
+    except ValueError as exc:
+        return {"ok": False, "title": "口径拨杆", "summary": str(exc), "lines": [], "error": str(exc)}
+
+
 @app.post("/api/suite")
 def api_suite():
     return ui_only(suite.run_suite())
@@ -103,3 +152,21 @@ def api_suite():
 @app.get("/api/guide")
 def api_guide():
     return ui_only(suite.guide_view())
+
+
+# 本地直跑 uvicorn 时若已构建前端，则由同一进程托管页面（Docker 内前端由 nginx 托管，
+# 镜像里没有 frontend/dist，此块自动跳过）。所有 /api 路由在上方先行注册，优先匹配。
+if (DIST / "index.html").exists():
+    if (DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(DIST / "assets")), name="ui-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def ui_spa(full_path: str):
+        target = (DIST / full_path).resolve()
+        try:
+            target.relative_to(DIST.resolve())
+        except ValueError:
+            return FileResponse(DIST / "index.html")
+        if full_path and target.is_file():
+            return FileResponse(target)
+        return FileResponse(DIST / "index.html")

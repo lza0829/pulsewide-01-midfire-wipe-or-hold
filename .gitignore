@@ -1,0 +1,21 @@
+# 便携工具链（deb 解压前缀；脚本在其缺失时回退系统安装的 iverilog/yosys）
+.toolchain/
+
+# 前端依赖与构建产物（由 npm install / npm run build 再生）
+frontend/node_modules/
+frontend/dist/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 仿真编译产物（日志与 *_verify.json / acceptance.json 是核验证据，保留）
+data/runs/*.vvp
+
+# 口径原子写临时文件
+data/state/*.tmp
+
+# 系统/编辑器杂项
+.DS_Store
+*.swp

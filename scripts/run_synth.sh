@@ -1,10 +1,14 @@
 #!/bin/sh
 set -e
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+# 本地便携工具链（若存在）优先；Docker/系统安装的 iverilog/yosys 照常使用
+if [ -d "$ROOT/.toolchain/bin" ]; then
+  PATH="$ROOT/.toolchain/bin:$PATH"; export PATH
+fi
 OUT="$ROOT/data/runs"
 mkdir -p "$OUT"
 cd "$ROOT"
-RTL="rtl/period_counter.v rtl/duty_compare.v rtl/deadtime_insert.v rtl/edge_stamp.v rtl/mid_reload.v rtl/dual_channel.v rtl/fault_sticky.v rtl/batch_pack.v rtl/pwm_shaper.v rtl/pwm_top.v"
+RTL="rtl/period_counter.v rtl/duty_compare.v rtl/deadtime_insert.v rtl/edge_stamp.v rtl/mid_reload.v rtl/dual_channel.v rtl/fault_sticky.v rtl/batch_pack.v rtl/pwm_shaper.v rtl/clear_phase.v rtl/pwm_top.v"
 yosys -Q -p "
   read_verilog -I rtl $RTL
   hierarchy -check -top pwm_top
@@ -12,6 +16,10 @@ yosys -Q -p "
   check -assert
   stat
 " 2>&1 | tee "$OUT/synth.log"
+if grep -q "^ERROR:" "$OUT/synth.log"; then
+  echo "SYNTH_FAIL yosys_error" | tee -a "$OUT/synth.log"
+  exit 1
+fi
 if grep -E '\\$_DLATCH|\\$dlatch' "$OUT/synth.log" >/dev/null 2>&1; then
   echo "SYNTH_FAIL latch_markers_present" | tee -a "$OUT/synth.log"
   exit 1
